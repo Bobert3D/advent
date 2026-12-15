@@ -1,0 +1,66 @@
+// @ts-check
+import { defineConfig, envField } from 'astro/config';
+import node from '@astrojs/node';
+
+const secret = /** @type {const} */ ({ context: 'server', access: 'secret' });
+
+// Pages are prerendered to plain HTML by default (the landing page).
+// Platform pages that need the signed-in user opt out with
+// `export const prerender = false` and are rendered by the Node server.
+export default defineConfig({
+  site: 'https://advent.hackclub.com',
+  adapter: node({ mode: 'standalone' }),
+  trailingSlash: 'ignore',
+
+  // The addresses the server may believe it's being visited at. Coolify's proxy
+  // passes the real one along (Host / X-Forwarded-*), but Astro only trusts it
+  // if it's listed here; otherwise every request looks like it came to
+  // http://localhost:4321, which breaks sign-in links and form posts.
+  security: {
+    allowedDomains: [{ hostname: 'advent.hackclub.com', protocol: 'https' }],
+  },
+
+  // Every setting the server reads, checked on startup. Values come from
+  // the environment (or .env when developing; see .env.example).
+  env: {
+    schema: {
+      DATABASE_URL: envField.string({ ...secret }),
+
+      // Hack Club Auth (auth.hackclub.com): an app registered at
+      // https://auth.hackclub.com/developer/apps
+      HCA_ISSUER: envField.string({ ...secret, default: 'https://auth.hackclub.com', url: true }),
+      HCA_CLIENT_ID: envField.string({ ...secret }),
+      HCA_CLIENT_SECRET: envField.string({ ...secret }),
+      HCA_SCOPE: envField.string({ ...secret, default: 'openid email name slack_id verification_status' }),
+
+      // comma-separated Slack IDs who can use /admin
+      ADMIN_SLACK_IDS: envField.string({ ...secret, default: '' }),
+      // Advent's Slack bot (slack-manifest.yml). For now it checks who's in the
+      // organisers' channel below, whose members are admins too
+      SLACK_BOT_TOKEN: envField.string({ ...secret, optional: true }),
+      SLACK_ADMIN_CHANNEL: envField.string({ ...secret, default: 'C0CQ4BPBS04' }),
+      // #advent: everyone who signs in or RSVPs is added to it (email RSVPs
+      // are DMed why) (the bot must be in it; empty turns this off)
+      SLACK_ADVENT_CHANNEL: envField.string({ ...secret, default: 'C0CPEUY6RQV' }),
+
+      // Hackatime: coding time needed inside a mission's 24 hours to submit
+      HACKATIME_URL: envField.string({ ...secret, default: 'https://hackatime.hackclub.com', url: true }),
+      HACKATIME_MIN_MINUTES: envField.number({ ...secret, default: 30, int: true, min: 0 }),
+
+      // Ari (Hack Club's review platform). Leave unset to keep
+      // submissions in Advent without sending them for review.
+      ARI_PROGRAM_ID: envField.string({ ...secret, optional: true }),
+      ARI_SIGNING_SECRET: envField.string({ ...secret, optional: true }),
+      ARI_WEBHOOK_SECRET: envField.string({ ...secret, optional: true }),
+
+      // S3-compatible bucket for screenshots (Cloudflare R2, MinIO...)
+      S3_ENDPOINT: envField.string({ ...secret, optional: true, url: true }),
+      S3_REGION: envField.string({ ...secret, default: 'auto' }),
+      S3_BUCKET: envField.string({ ...secret, optional: true }),
+      S3_ACCESS_KEY_ID: envField.string({ ...secret, optional: true }),
+      S3_SECRET_ACCESS_KEY: envField.string({ ...secret, optional: true }),
+      // public address of the bucket, e.g. https://cdn.example.com
+      S3_PUBLIC_URL: envField.string({ ...secret, optional: true, url: true }),
+    },
+  },
+});

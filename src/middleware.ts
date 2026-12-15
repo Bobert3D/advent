@@ -1,0 +1,60 @@
+// Runs before every server-rendered page and API route: works out who's
+// signed in, and keeps signed-out people out of the platform, everyone but
+// admins out of it before it opens, and non-admins out of /admin.
+import { defineMiddleware } from 'astro:middleware';
+import type { APIContext, MiddlewareNext } from 'astro';
+import { currentUser } from './lib/session';
+import { isAdmin } from './lib/admin';
+import { platformOpen } from './lib/settings';
+
+// Sent with every page: no other site may show ours in a frame (so nobody
+// can trick an organiser into clicking "Open the platform" through one),
+// and other sites aren't told which page someone came from.
+const SECURITY_HEADERS = {
+  'X-Frame-Options': 'DENY',
+  'Content-Security-Policy': "frame-ancestors 'none'",
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'X-Content-Type-Options': 'nosniff',
+};
+
+// Pages rendered on request depend on who's asking, so no cache in front of
+// us (Cloudflare caches by file extension, .csv included) may keep a copy
+// and hand one person's page, or the admin RSVP export, to someone else.
+const NO_STORE = 'private, no-store';
+
+export const onRequest = defineMiddleware(async (context, next) => {
+  const response = await guard(context, next);
+  try {
+    for (const [name, value] of Object.entries(SECURITY_HEADERS)) response.headers.set(name, value);
+    if (!context.isPrerendered) response.headers.set('Cache-Control', NO_STORE);
+  } catch {
+    // some responses' headers can't be changed: send them as they are
+  }
+  return response;
+});
+
+async function guard(context: APIContext, next: MiddlewareNext): Promise<Response> {
+  context.locals.user = null;
+  context.locals.isAdmin = false;
+  // prerendered pages (the landing page) are built ahead of time: no user
+  if (context.isPrerendered) return next();
+
+  const user = await currentUser(context.cookies);
+  context.locals.user = user;
+  context.locals.isAdmin = await isAdmin(user);
+
+  const path = context.url.pathname;
+  if (path.startsWith('/admin')) {
+    if (!user) return context.redirect('/auth/login');
+    if (!context.locals.isAdmin) return new Response('Not found', { status: 404 });
+    return next();
+  }
+
+  const platform = path.startsWith('/app') || path.startsWith('/api/uploads');
+  if (platform && !context.locals.isAdmin && !(await platformOpen())) {
+    // not open yet (switch at /admin): back to the landing page's RSVP box
+    return context.redirect('/');
+  }
+  if (platform && !user) return context.redirect('/auth/login');
+  return next();
+}
